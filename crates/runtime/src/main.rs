@@ -9,7 +9,7 @@ use peripheral_runtime::{adapters, ipc, state::Store};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let store = Store::new();
-    println!("peripheral-runtime — read-only mode, fake transport");
+    println!("peripheral-runtime — read-only mode, live HID scan");
     println!("pipe {PIPE_NAME}, protocol v{PROTOCOL_VERSION}");
     // Rescans on every snapshot request, so plugging a device in and pressing
     // Refresh (or reopening the app) shows it.

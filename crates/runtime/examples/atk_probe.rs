@@ -27,6 +27,7 @@ fn main() {
             println!("   open failed");
             continue;
         };
+        println!("   awake?   {}", peripheral_runtime::atk::awake(&dev));
         for (name, cmd) in [
             ("online", peripheral_runtime::atk::CMD_ONLINE),
             ("pairing", peripheral_runtime::atk::CMD_PAIRING),

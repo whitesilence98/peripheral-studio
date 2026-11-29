@@ -133,13 +133,16 @@ pub fn exchange(
     exchange_n(dev, cmd, data, timeout, ATTEMPTS)
 }
 
-/// Is the mouse awake? One write, one short wait.
+/// Is the mouse awake? Two short attempts, no more.
 ///
 /// Every other command costs a full retry set when the mouse is asleep — measured
 /// at ~2 s each, nine of them — so this gate has to be cheap. A dozing mouse must
-/// cost one timeout, not twenty seconds of nothing.
+/// cost about a second, not twenty seconds of nothing.
+///
+/// Why not one attempt: a freshly opened handle regularly misses the first reply,
+/// and a gate that lies hides nine readings that would have worked.
 pub fn awake(dev: &hidapi::HidDevice) -> bool {
-    exchange_n(dev, CMD_ONLINE, &[0; 4], Duration::from_millis(250), 1)
+    exchange_n(dev, CMD_ONLINE, &[0; 4], Duration::from_millis(500), 2)
         .is_some_and(|d| d.first() == Some(&1))
 }
 
