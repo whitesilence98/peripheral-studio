@@ -1,0 +1,25 @@
+[package]
+name = "peripheral-runtime"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "peripheral_runtime"
+path = "src/lib.rs"
+
+[[bin]]
+name = "peripheral-runtime"
+path = "src/main.rs"
+
+[dependencies]
+peripheral-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+hidapi.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+serde.workspace = true
+# Only `examples/caps.rs` needs Win32; keep it out of the shipped runtime.
+windows.workspace = true

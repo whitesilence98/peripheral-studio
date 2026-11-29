@@ -1,0 +1,14 @@
+[package]
+name = "peripheral-desktop"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "peripheral-desktop"
+path = "src/main.rs"
+
+[dependencies]
+peripheral-core.workspace = true
+eframe.workspace = true
+wgpu.workspace = true
+serde.workspace = true

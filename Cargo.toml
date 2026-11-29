@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/runtime", "crates/desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+peripheral-core = { path = "crates/core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "wgpu", "accesskit"] }
+# eframe's `wgpu` feature does not pull a backend; the app must select one.
+# DX12 + Vulkan covers Windows 11; no compute/renderer code of our own.
+wgpu = { version = "27", default-features = false, features = ["dx12", "vulkan"] }
+hidapi = "2.6"
+# windows-rs: narrow features, used only for read-only HID descriptor queries in M2.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Devices_HumanInterfaceDevice",
+] }
