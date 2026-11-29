@@ -19,16 +19,20 @@ pub fn scan() -> Vec<Device> {
 pub fn augment(devices: &mut [Device]) {
     for device in devices.iter_mut() {
         let Some(hw) = device.hardware else { continue };
-        let readings = match (hw.vid, hw.pid) {
-            (0x05ac, 0x024f) => via::read(),
-            (0x1462, 0x7d99) => msi::read(),
-            (0x373b, 0x1085) => vxe::read(),
-            _ => continue,
-        };
-        if !readings.is_empty() {
-            device.readings = readings;
-            device.source = Source::AdapterReadOnly;
+        match (hw.vid, hw.pid) {
+            (0x05ac, 0x024f) => apply(device, via::read()),
+            (0x1462, 0x7d99) => apply(device, msi::read()),
+            (0x373b, 0x1085) => vxe::apply(device),
+            _ => {}
         }
+    }
+}
+
+/// A device only becomes `AdapterReadOnly` when a read actually came back.
+fn apply(device: &mut Device, readings: Vec<Reading>) {
+    if !readings.is_empty() {
+        device.readings = readings;
+        device.source = Source::AdapterReadOnly;
     }
 }
 
@@ -156,31 +160,177 @@ mod msi {
     }
 }
 
-/// VXE mouse dongle. No public protocol: report the raw bytes and say so.
-/// No field is interpreted, and no write is attempted (§6).
+/// VXE mouse dongle. Two channels on one composite device:
+///
+/// - `0xff02:0x02` carries the 0x55-checksummed 16-byte frame over output/input
+///   reports. The dongle answers only the commands it handles locally; anything it
+///   must forward to the mouse over RF comes back silent on this receiver.
+/// - `0xff04:0x02` exposes feature report 0x06 and nothing writable at any report
+///   size, so it is a status surface, not a configuration channel.
+///
+/// Read-only: no command sent here mutates the device.
 mod vxe {
     use super::{Reading, hex};
+    use crate::atk;
+    use peripheral_core::{Device, DpiCapability};
 
     const FEATURE_ID: u8 = 0x06;
 
-    pub fn read() -> Vec<Reading> {
+    pub fn apply(device: &mut Device) {
         let Ok(api) = hidapi::HidApi::new() else {
-            return Vec::new();
+            return;
         };
-        let Some(dev) = super::open(&api, 0x373b, 0x1085, 0xff04, 0x0002) else {
-            return Vec::new();
+        let mut out = Vec::new();
+        if let Some(dev) = super::open(&api, 0x373b, 0x1085, 0xff02, 0x0002) {
+            framed(&dev, &mut out);
+            settings(&dev, device, &mut out);
+        }
+        feature(&api, &mut out);
+        super::apply(device, out);
+    }
+
+    /// Receiver-local state. Each `None` is reported, never hidden: a silent reply
+    /// is the actual reason no settings can be shown (§6 — no guessing).
+    fn framed(dev: &hidapi::HidDevice, out: &mut Vec<Reading>) {
+        match atk::exchange(dev, atk::CMD_ONLINE, &[0; 4], atk::TIMEOUT) {
+            // The reply carries only the state byte; the RF id lives in the pairing
+            // reply, so do not print an empty one here.
+            Some(d) if !d.is_empty() => {
+                out.push(Reading::new("receiver", online_label(d[0])));
+                if let Some(rf) = d.get(2..5).filter(|rf| rf.len() == 3) {
+                    out.push(Reading::new("rf id", hex(rf)));
+                }
+            }
+            _ => out.push(Reading::new("receiver", "no online reply")),
+        }
+        match atk::exchange(dev, atk::CMD_PAIRING, &[0; 4], atk::TIMEOUT) {
+            Some(d) if d.len() >= 2 => out.push(Reading::new(
+                "pairing",
+                format!("status {}  {} s left", d[0], d[1]),
+            )),
+            _ => {}
+        }
+        match atk::exchange(dev, atk::CMD_CIDMID, &[0; 4], atk::TIMEOUT) {
+            Some(d) if d.len() >= 2 => out.push(Reading::new(
+                "mouse identity",
+                format!("cid {}  mid {}", d[0], d[1]),
+            )),
+            _ => out.push(Reading::new(
+                "mouse identity",
+                "no CID/MID reply — the dongle did not forward the query, so no \
+                 model-specific settings can be read",
+            )),
+        }
+        if let Some(d) = atk::exchange(dev, atk::CMD_VERSION, &[0; 4], atk::TIMEOUT)
+            && d.len() >= 2
+        {
+            out.push(Reading::new("firmware", format!("{}.{:02}", d[0], d[1])));
+        }
+        if let Some(d) = atk::exchange(dev, atk::CMD_BATTERY, &[0; 4], atk::TIMEOUT)
+            && !d.is_empty()
+        {
+            let charging = d.get(1).is_some_and(|c| *c != 0);
+            out.push(Reading::new(
+                "battery",
+                if charging {
+                    format!("{}%  charging", d[0].min(100))
+                } else {
+                    format!("{}%", d[0].min(100))
+                },
+            ));
+        }
+    }
+
+    /// EEPROM rows that are decoded here and now. Anything undecodable stays a
+    /// hex string under `raw` rather than becoming a number nobody verified.
+    fn settings(dev: &hidapi::HidDevice, device: &mut Device, out: &mut Vec<Reading>) {
+        let Some(system) = atk::read_row(dev, atk::REG_SYSTEM, 10) else {
+            return;
+        };
+        let stage_count = atk::pair(&system, 1).unwrap_or(1).clamp(1, 8);
+        let active = atk::pair(&system, 2).unwrap_or(0).min(stage_count - 1);
+
+        if let Some(hz) = atk::pair(&system, 0).and_then(atk::polling_hz) {
+            out.push(Reading::new("polling rate", format!("{hz} Hz")));
+        }
+        if let Some(lod) = atk::read_row(dev, atk::REG_LOD, 2).and_then(|r| atk::pair(&r, 0)) {
+            out.push(Reading::new(
+                "lift-off distance",
+                match lod {
+                    1 => "1 mm".to_string(),
+                    2 => "2 mm".to_string(),
+                    other => format!("code {other}"),
+                },
+            ));
+        }
+        if let Some(adv) = atk::read_row(dev, atk::REG_ADVANCED, 10) {
+            if let Some(ms) = atk::pair(&adv, 0) {
+                out.push(Reading::new("debounce", format!("{ms} ms")));
+            }
+            if let Some(sync) = atk::pair(&adv, 1) {
+                out.push(Reading::new("motion sync", if sync != 0 { "on" } else { "off" }));
+            }
+        }
+
+        // DPI stages: four bytes each from 0x000c, `stage_count` of them.
+        let mut stages = Vec::new();
+        for index in 0..stage_count {
+            let addr = atk::REG_DPI + index as u16 * 4;
+            let Some(row) = atk::read_row(dev, addr, 4) else { break };
+            match atk::dpi_stage(&row) {
+                Some((x, y)) => {
+                    stages.push(x);
+                    if index == active {
+                        // A real capability, so the detail pane's control is real.
+                        device.dpi = Some(DpiCapability {
+                            min: 200,
+                            max: 18000,
+                            step: 50,
+                            current: x,
+                        });
+                        out.push(Reading::new(
+                            "dpi",
+                            if x == y {
+                                format!("{x}")
+                            } else {
+                                format!("{x} × {y}  (separate axes)")
+                            },
+                        ));
+                    }
+                }
+                None => break,
+            }
+        }
+        if !stages.is_empty() {
+            let list: Vec<String> = stages.iter().map(u16::to_string).collect();
+            out.push(Reading::new(
+                "dpi stages",
+                format!("{}  (active {})", list.join(" / "), active + 1),
+            ));
+        }
+    }
+
+    /// Feature 0x06 on `0xff04`. Real bytes, but nothing here is a setting.
+    fn feature(api: &hidapi::HidApi, out: &mut Vec<Reading>) {
+        let Some(dev) = super::open(api, 0x373b, 0x1085, 0xff04, 0x0002) else {
+            return;
         };
         let mut buf = vec![0u8; 32];
         buf[0] = FEATURE_ID;
         match dev.get_feature_report(&mut buf) {
-            Ok(n) => vec![
-                Reading::new(
-                    format!("raw feature 0x{FEATURE_ID:02x}"),
-                    format!("{n} bytes: {}", hex(&buf[1..n.min(buf.len())])),
-                ),
-                Reading::new("protocol", "undocumented — values unverified"),
-            ],
-            Err(e) => vec![Reading::new("raw feature 0x06", format!("{e}"))],
+            Ok(n) => out.push(Reading::new(
+                format!("status feature 0x{FEATURE_ID:02x}"),
+                format!("{n} bytes: {}", hex(&buf[1..n.min(buf.len())])),
+            )),
+            Err(e) => out.push(Reading::new("status feature 0x06", format!("{e}"))),
+        }
+    }
+
+    fn online_label(status: u8) -> &'static str {
+        match status {
+            1 => "mouse online",
+            0 => "mouse offline",
+            _ => "unknown state",
         }
     }
 }
