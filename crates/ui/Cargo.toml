@@ -1,0 +1,7 @@
+[package]
+name = "peripheral-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+egui.workspace = true

@@ -7,8 +7,17 @@ edition.workspace = true
 name = "peripheral-desktop"
 path = "src/main.rs"
 
+[lib]
+name = "peripheral_desktop"
+path = "src/lib.rs"
+
 [dependencies]
 peripheral-core.workspace = true
+peripheral-ui.workspace = true
+egui.workspace = true
 eframe.workspace = true
 wgpu.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["wgpu"] }
