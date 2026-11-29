@@ -111,17 +111,23 @@ impl Shell {
                     .cloned()
                     .collect();
 
-                match self
-                    .selected
-                    .and_then(|id| devices.iter().find(|d| d.id == id))
-                {
-                    Some(device) => {
-                        if let Some(action) = detail::show(ui, t, device, revision) {
-                            actions.push(action);
+                // A VXE dongle reports a dozen values; without this the last rows
+                // are simply unreachable on a short window.
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        match self
+                            .selected
+                            .and_then(|id| devices.iter().find(|d| d.id == id))
+                        {
+                            Some(device) => {
+                                if let Some(action) = detail::show(ui, t, device, revision) {
+                                    actions.push(action);
+                                }
+                            }
+                            None => grid::show(ui, t, &visible, self.selected, &mut actions),
                         }
-                    }
-                    None => grid::show(ui, t, &visible, self.selected, &mut actions),
-                }
+                    });
             });
 
         actions
