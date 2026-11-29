@@ -182,8 +182,17 @@ mod vxe {
         };
         let mut out = Vec::new();
         if let Some(dev) = super::open(&api, 0x373b, 0x1085, 0xff02, 0x0002) {
-            framed(&dev, &mut out);
-            settings(&dev, device, &mut out);
+            if atk::awake(&dev) {
+                framed(&dev, &mut out);
+                settings(&dev, device, &mut out);
+            } else {
+                // A dozing mouse costs nine retry sets if every command is tried,
+                // so say this once and stop. The next 2 s rescan finds it awake.
+                out.push(Reading::new(
+                    "receiver",
+                    "mouse asleep or out of range — no settings read",
+                ));
+            }
         }
         feature(&api, &mut out);
         super::apply(device, out);

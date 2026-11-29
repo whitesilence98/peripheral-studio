@@ -124,17 +124,33 @@ pub fn dpi_stage(stage: &[u8]) -> Option<(u16, u16)> {
 
 /// Send one command and wait for its matching reply. `None` = silent, which is a
 /// real answer on some receivers and must not be papered over.
-///
-/// The write is repeated a few times: a receiver whose mouse has gone to sleep
-/// stays silent for the first frames and answers once the radio wakes it. Measured
-/// on `373b:1085` — identical commands, silent asleep and answered awake.
 pub fn exchange(
     dev: &hidapi::HidDevice,
     cmd: u8,
     data: &[u8],
     timeout: Duration,
 ) -> Option<Vec<u8>> {
-    for _ in 0..ATTEMPTS {
+    exchange_n(dev, cmd, data, timeout, ATTEMPTS)
+}
+
+/// Is the mouse awake? One write, one short wait.
+///
+/// Every other command costs a full retry set when the mouse is asleep — measured
+/// at ~2 s each, nine of them — so this gate has to be cheap. A dozing mouse must
+/// cost one timeout, not twenty seconds of nothing.
+pub fn awake(dev: &hidapi::HidDevice) -> bool {
+    exchange_n(dev, CMD_ONLINE, &[0; 4], Duration::from_millis(250), 1)
+        .is_some_and(|d| d.first() == Some(&1))
+}
+
+fn exchange_n(
+    dev: &hidapi::HidDevice,
+    cmd: u8,
+    data: &[u8],
+    timeout: Duration,
+    attempts: usize,
+) -> Option<Vec<u8>> {
+    for _ in 0..attempts {
         if dev.write(&frame(cmd, data)).is_err() {
             continue;
         }
