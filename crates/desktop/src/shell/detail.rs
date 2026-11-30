@@ -85,24 +85,37 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, revision: Revision) -> Opt
         return action;
     };
 
-    // Read-only: `add_enabled(false)` so the control cannot pretend to work.
-    // A slider is still the right shape here — it shows the reported value in
-    // context of the device's real range.
+    // A slider is the right shape either way: it shows the reported value in
+    // context of the device's real range. It is enabled only when an adapter can
+    // actually write this device (`writable`), so a control that looks live
+    // always is live.
     let mut value = cap.current;
-    ui.add_enabled_ui(false, |ui| {
+    let response = ui.add_enabled_ui(device.writable, |ui| {
         ui.add(
             egui::Slider::new(&mut value, cap.min..=cap.max)
                 .step_by(cap.step.max(1) as f64)
                 .clamping(egui::SliderClamping::Always)
                 .text("DPI"),
-        );
+        )
     });
+    // `drag_stopped` = the user let go. Committing mid-drag would send a write
+    // per pixel moved, and each write costs a full HID round trip.
+    if device.writable
+        && response.inner.drag_stopped()
+        && value != cap.current
+    {
+        action = Some(Action::SetDpi(device.id, cap.clamp(value)));
+    }
     ui.colored_label(
         t.text_disabled,
-        format!(
-            "{}–{} step {}  ·  read-only: the write frame has not been verified on this device",
-            cap.min, cap.max, cap.step
-        ),
+        if device.writable {
+            format!("{}–{} step {}", cap.min, cap.max, cap.step)
+        } else {
+            format!(
+                "{}–{} step {}  ·  read-only: the write frame has not been verified on this device",
+                cap.min, cap.max, cap.step
+            )
+        },
     );
 
     action

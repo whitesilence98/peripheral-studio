@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::windows::named_pipe::ServerOptions;
 
 use crate::state::Store;
-use crate::transport::{FakeTransport, Transport};
+use crate::transport::Transport;
 
 /// A read-only device scan. `adapters::scan` in production, a stub in tests.
 pub type Scan = fn() -> Vec<Device>;
@@ -17,8 +17,9 @@ pub async fn serve(
     mut store: Store,
     pipe_name: &str,
     scan: Scan,
+    transport: impl Transport,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let mut transport = FakeTransport::new();
+    let mut transport = transport;
     let mut server = ServerOptions::new()
         .first_pipe_instance(true)
         .reject_remote_clients(true)
@@ -104,19 +105,41 @@ async fn handle<T: Transport>(
             // Validate first so a rejected request cannot leave partial state.
             match store.resolve_dpi(device, dpi, expected_revision) {
                 Err(reason) => Reply::Rejected { request, reason },
-                Ok(dpi) => match transport.write_dpi(device, dpi) {
-                    Err(reason) => Reply::Rejected { request, reason },
-                    Ok(verified) => {
-                        store.commit_dpi(device, dpi)?;
-                        Reply::Applied {
+                Ok(dpi) => {
+                    let hardware = store.hardware(device);
+                    match hardware.map(|hw| transport.write_dpi(hw, device, dpi)) {
+                        // No adapter owns a write path for this hardware.
+                        None => Reply::Rejected {
                             request,
-                            device,
-                            dpi,
-                            verified,
-                            revision: store.revision(),
+                            reason: "device has no write path".into(),
+                        },
+                        Some(Err(reason)) => Reply::Rejected { request, reason },
+                        Some(Ok(verified)) => {
+                            // A write the device did not confirm is not applied.
+                            // Reporting success here would put a number in the UI
+                            // that the hardware never accepted (plan §7).
+                            if verified != Some(dpi) {
+                                return Ok(Reply::Rejected {
+                                    request,
+                                    reason: match verified {
+                                        Some(other) => format!(
+                                            "device read back {other}, not {dpi}"
+                                        ),
+                                        None => "device cannot confirm the write".into(),
+                                    },
+                                });
+                            }
+                            store.commit_dpi(device, dpi)?;
+                            Reply::Applied {
+                                request,
+                                device,
+                                dpi,
+                                verified,
+                                revision: store.revision(),
+                            }
                         }
                     }
-                },
+                }
             }
         }
     })
@@ -153,6 +176,7 @@ async fn write_msg<T: serde::Serialize>(
 mod tests {
     use super::*;
     use crate::state::fixture;
+    use crate::transport::FakeTransport;
 
     /// No hardware in unit tests.
     fn no_devices() -> Vec<Device> {

@@ -1,7 +1,5 @@
-//! Presentation state only. No hardware, no database (plan §5).
-//! Every device control in this milestone is read-only, so there are no pending
-//! requests and no optimistic edits to reconcile — the runtime is the only
-//! writer, and it never writes.
+//! Presentation state only. No hardware, no database (plan §5). The runtime is
+//! the only writer; this side sends a typed request and believes only the reply.
 use peripheral_core::*;
 
 use crate::ipc::{Client, Msg};
@@ -15,6 +13,7 @@ pub struct App {
     link: String,
     last_rescan: Option<std::time::Instant>,
     shell: Shell,
+    next_request: u64,
 }
 
 impl App {
@@ -34,6 +33,7 @@ impl App {
             link: "connecting…".into(),
             last_rescan: None,
             shell,
+            next_request: 1,
         }
     }
 
@@ -54,9 +54,16 @@ impl App {
                 Msg::Event(Event::Resync { .. }) => {
                     self.client.send(ClientMsg::Request(Request::Snapshot));
                 }
-                // No request is ever sent in this milestone (all controls are
-                // read-only), so any reply is stale and can be ignored.
-                Msg::Reply(_) => {}
+                Msg::Reply(Reply::Applied { dpi, .. }) => {
+                    self.status = Status::Ok(format!("DPI set to {dpi}"));
+                    // The runtime bumped its revision; a snapshot is the only
+                    // way to see the committed state, and it is cheap.
+                    self.request_snapshot();
+                }
+                Msg::Reply(Reply::Rejected { reason, .. }) => {
+                    self.status = Status::Error(reason);
+                }
+                Msg::Reply(Reply::Snapshot(_)) => {}
             }
         }
     }
@@ -78,6 +85,20 @@ impl App {
     fn request_snapshot(&mut self) {
         self.last_rescan = Some(std::time::Instant::now());
         self.client.send(ClientMsg::Request(Request::Snapshot));
+    }
+
+    /// Optimistic-concurrency token, so a reply that arrives after the device
+    /// changed underneath is rejected by the runtime rather than applied blind.
+    fn request_dpi(&mut self, device: DeviceId, dpi: u16) {
+        let request = RequestId(self.next_request);
+        self.next_request += 1;
+        self.status = Status::Idle;
+        self.client.send(ClientMsg::Request(Request::SetDpi {
+            request,
+            device,
+            dpi,
+            expected_revision: self.revision,
+        }));
     }
 }
 
@@ -107,6 +128,7 @@ impl eframe::App for App {
                 Action::Select(id) => self.shell.selected = Some(id),
                 Action::Close => self.shell.selected = None,
                 Action::Refresh => self.request_snapshot(),
+                Action::SetDpi(id, dpi) => self.request_dpi(id, dpi),
             }
         }
     }

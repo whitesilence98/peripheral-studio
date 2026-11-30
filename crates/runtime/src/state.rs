@@ -74,6 +74,12 @@ impl Store {
         self.devices.iter().find(|d| d.id == id)
     }
 
+    /// The hardware ids a write must be dispatched on. `None` for a device that
+    /// did not come from enumeration, which therefore has no write path.
+    pub fn hardware(&self, id: DeviceId) -> Option<HardwareId> {
+        self.device(id).and_then(|d| d.hardware)
+    }
+
     /// Validate a write without touching state. Call this *before* the transport write,
     /// so a rejected request never leaves a half-applied value behind.
     pub fn resolve_dpi(&self, id: DeviceId, dpi: u16, expected: Revision) -> Result<u16, String> {
@@ -122,6 +128,8 @@ pub fn fixture(id: u64, name: &str, current: u16) -> Device {
             current,
         }),
         readings: Vec::new(),
+        // The one adapter that has a verified write frame.
+        writable: true,
         hardware: Some(HardwareId {
             vid: 0x373b,
             pid: 0x1085,
@@ -142,6 +150,7 @@ impl Store {
                 connection: Connection::Ready,
                 source: Source::HidReadOnly,
                 dpi: None,
+                writable: false,
                 readings: Vec::new(),
                 hardware: None,
             },

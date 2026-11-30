@@ -17,9 +17,11 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 hidapi.workspace = true
+# Read-only descriptor query: `razer::report_len` asks the device for its own
+# feature-report length instead of assuming 90. Read-only throughout.
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
 serde.workspace = true
-# Only `examples/caps.rs` needs Win32; keep it out of the shipped runtime.
-windows.workspace = true

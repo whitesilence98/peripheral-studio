@@ -116,7 +116,9 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, selected: bool) -> Respons
     );
 
     // Footer: what we can actually do with it.
-    let footer = if device.dpi.is_some() {
+    let footer = if device.writable {
+        "DPI adjustable"
+    } else if device.dpi.is_some() {
         "DPI readable"
     } else {
         "read-only"
@@ -126,7 +128,7 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, selected: bool) -> Respons
         Align2::LEFT_BOTTOM,
         footer,
         FontId::proportional(11.0),
-        if device.dpi.is_some() {
+        if device.writable || device.dpi.is_some() {
             t.text_secondary
         } else {
             t.text_disabled

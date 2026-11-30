@@ -84,6 +84,11 @@ pub struct Device {
     pub source: Source,
     /// `None` = this device has no DPI capability at all (not "0 dpi").
     pub dpi: Option<DpiCapability>,
+    /// `true` only when a compiled-in adapter has a write path whose frame was
+    /// verified against this device. Read-only devices keep it `false`, so the
+    /// UI never shows a control that cannot work.
+    #[serde(default)]
+    pub writable: bool,
     /// Values read from the device by a compiled-in adapter. Empty when no adapter exists.
     #[serde(default)]
     pub readings: Vec<Reading>,

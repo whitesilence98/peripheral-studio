@@ -58,6 +58,7 @@ pub fn enumerate() -> Vec<Device> {
             connection: Connection::Detected,
             source: Source::HidReadOnly,
             dpi: None,
+            writable: false,
             readings: Vec::new(),
             hardware: Some(HardwareId { vid, pid }),
         });

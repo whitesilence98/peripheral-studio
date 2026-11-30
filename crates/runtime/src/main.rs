@@ -4,16 +4,16 @@
 use std::process::ExitCode;
 
 use peripheral_core::*;
-use peripheral_runtime::{adapters, ipc, state::Store};
+use peripheral_runtime::{adapters, ipc, state::Store, transport::HidTransport};
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let store = Store::new();
-    println!("peripheral-runtime — read-only mode, live HID scan");
+    println!("peripheral-runtime — live HID scan");
     println!("pipe {PIPE_NAME}, protocol v{PROTOCOL_VERSION}");
     // Rescans on every snapshot request, so plugging a device in and pressing
     // Refresh (or reopening the app) shows it.
-    match ipc::serve(store, PIPE_NAME, adapters::scan).await {
+    match ipc::serve(store, PIPE_NAME, adapters::scan, HidTransport).await {
         Ok(()) => ExitCode::SUCCESS,
         // Windows reports an already-claimed pipe name as `Access is denied`,
         // which reads like a security failure. It only ever means a second

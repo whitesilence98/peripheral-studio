@@ -1,4 +1,7 @@
-//! ATK/VXE configuration transport. Read-only: no command here mutates the device.
+//! ATK/VXE configuration transport.
+//!
+//! Reading never mutates. The one write (`write_dpi`) is verified by reading the
+//! stored bytes back, and its frame is documented rather than guessed (plan §6, §7).
 //!
 //! Framing inherited from Endgame Gear WE: report id `0x08`, 16-byte payload, every
 //! frame sums to `0x55`. Sent as output reports and answered on input reports —
@@ -122,6 +125,97 @@ pub fn dpi_stage(stage: &[u8]) -> Option<(u16, u16)> {
     Some((x, y))
 }
 
+/// Encode a DPI value back into the `(byte, nibble)` pair `dpi_paw3395se` reads.
+///
+/// A linear scan of the 1..=235 code space rather than closed-form arithmetic:
+/// the invalid-code table is not evenly spaced, so the only trustworthy inverse
+/// is the forward function itself. 235 iterations once per write is free.
+///
+/// `None` when the sensor cannot represent the value, so the caller reports a
+/// rejection instead of writing a neighbouring DPI the user did not ask for.
+pub fn dpi_code(dpi: u16) -> Option<(u8, u8)> {
+    for nibble in [0u8, 2] {
+        for byte in 1..=235u8 {
+            if dpi_paw3395se(byte, nibble) == Some(dpi) {
+                return Some((byte, nibble));
+            }
+        }
+    }
+    None
+}
+
+/// Build one 4-byte DPI stage from a value, both axes equal. `None` when the
+/// sensor cannot represent it.
+pub fn dpi_stage_bytes(dpi: u16) -> Option<[u8; 4]> {
+    let (code, nibble) = dpi_code(dpi)?;
+    let packed = nibble | (nibble << 4);
+    let sum = code.wrapping_add(code).wrapping_add(packed);
+    Some([code, code, packed, CHECKSUM.wrapping_sub(sum)])
+}
+
+/// Write one DPI stage and verify it by reading the row back.
+///
+/// Read-back, not the write's own reply, is the proof: the vendor frame can be
+/// acknowledged while the value is rejected, so only the stored bytes count
+/// (plan §7). Returns the value the device now holds.
+pub fn write_dpi(dpi: u16) -> Result<Option<u16>, String> {
+    let Some(stage) = dpi_stage_bytes(dpi) else {
+        return Err(format!("{dpi} dpi is not representable on this sensor"));
+    };
+    let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
+    let info = api
+        .device_list()
+        .find(|d| {
+            d.vendor_id() == 0x373b
+                && d.product_id() == 0x1085
+                && d.usage_page() == 0xff02
+                && d.usage() == 0x0002
+        })
+        .ok_or("VXE dongle not present")?;
+    let dev = api
+        .open_path(info.path())
+        .map_err(|e| format!("open failed: {e}"))?;
+    if !awake(&dev) {
+        return Err("mouse asleep or out of range — nothing written".into());
+    }
+    let Some(system) = read_row(&dev, REG_SYSTEM, 10) else {
+        return Err("could not read the settings row".into());
+    };
+    let active = pair(&system, 2).unwrap_or(0).clamp(0, 7);
+    let addr = REG_DPI + active as u16 * 4;
+
+    write_row(&dev, addr, &stage)?;
+    let after = read_row(&dev, addr, 4).ok_or("could not read the value back")?;
+    Ok(dpi_stage(&after).map(|(x, _)| x))
+}
+
+/// Write a run of EEPROM bytes. Fire-and-forget on this family: the vendor frame
+/// is not acknowledged, so the caller must prove the write by reading it back.
+///
+/// Opcode `0x07` is the documented pair to `CMD_READ_EEPROM`'s `0x08`
+/// (`OpenMouse-Project/mouse-protocol`, `src/endgame-gear/wireless.ts:14`), with
+/// the same `[0, addr_hi, addr_lo, len, ..data]` layout. There is no save or
+/// commit command — persistence is immediate (`docs/vxe-r1-pro-max-testing.md`).
+const CMD_WRITE_EEPROM: u8 = 0x07;
+
+/// The device needs a moment before the new bytes are readable. Measured at 10 ms
+/// for a generic EEPROM row upstream (`src/drivers/atk/hid.ts:77`).
+const WRITE_SETTLE: Duration = Duration::from_millis(10);
+
+fn write_row(dev: &hidapi::HidDevice, addr: u16, bytes: &[u8]) -> Result<(), String> {
+    let mut data = vec![
+        0u8,
+        (addr >> 8) as u8,
+        (addr & 0xff) as u8,
+        bytes.len() as u8,
+    ];
+    data.extend_from_slice(bytes);
+    dev.write(&frame(CMD_WRITE_EEPROM, &data))
+        .map_err(|e| format!("write failed: {e}"))?;
+    std::thread::sleep(WRITE_SETTLE);
+    Ok(())
+}
+
 /// Send one command and wait for its matching reply. `None` = silent, which is a
 /// real answer on some receivers and must not be papered over.
 pub fn exchange(
@@ -190,6 +284,19 @@ mod tests {
         assert_eq!(
             frame(CMD_ONLINE, &[0; 4]),
             [0x08, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x4a]
+        );
+    }
+
+    #[test]
+    fn write_frame_matches_the_captured_wire_bytes() {
+        // Stage at 0x0010 = 800 DPI, captured from an ATK X1 Pro Max
+        // (`OpenMouse-Project/mouse-protocol`, captures/atk-x1-pro-max/wired.json).
+        assert_eq!(
+            frame(CMD_WRITE_EEPROM, &[0, 0x00, 0x10, 4, 0x18, 0x18, 0x00, 0x25]),
+            [
+                0x08, 0x07, 0x00, 0x00, 0x10, 0x04, 0x18, 0x18, 0x00, 0x25, 0, 0, 0, 0, 0, 0,
+                0xdd
+            ]
         );
     }
 
@@ -281,6 +388,37 @@ mod tests {
         assert_eq!(dpi_paw3395se(141, 2), Some(12000));
         // Unknown extension bits are not a DPI value.
         assert_eq!(dpi_paw3395se(42, 4), None);
+    }
+
+    #[test]
+    fn dpi_code_inverts_the_measured_table() {
+        // Round-trip every value the sensor can actually hold.
+        for dpi in (50..=26000).step_by(50) {
+            if let Some((byte, nibble)) = dpi_code(dpi) {
+                assert_eq!(
+                    dpi_paw3395se(byte, nibble),
+                    Some(dpi),
+                    "{dpi} encoded to code {byte} nibble {nibble}"
+                );
+            }
+        }
+        // Values the sensor cannot reach are refused, not rounded.
+        assert_eq!(dpi_code(25), None);
+        assert_eq!(dpi_code(1801), None);
+        assert_eq!(dpi_code(0), None);
+    }
+
+    #[test]
+    fn dpi_stage_bytes_round_trip_through_the_decoder() {
+        for dpi in [400u16, 800, 1600, 1800, 2000, 3200] {
+            let stage = dpi_stage_bytes(dpi).unwrap_or_else(|| panic!("{dpi} not encodable"));
+            assert_eq!(
+                dpi_stage(&stage),
+                Some((dpi, dpi)),
+                "{dpi} -> {stage:02x?} must decode back"
+            );
+        }
+        assert_eq!(dpi_stage_bytes(1801), None);
     }
 
     #[test]

@@ -19,6 +19,7 @@ fn device(id: u64, name: &str, kind: DeviceKind, dpi: Option<DpiCapability>) -> 
         connection: Connection::Ready,
         source: Source::AdapterReadOnly,
         dpi,
+        writable: dpi.is_some(),
         readings: vec![Reading {
             label: "firmware".into(),
             value: "1.02".into(),

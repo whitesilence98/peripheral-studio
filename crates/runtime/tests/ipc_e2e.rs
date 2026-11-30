@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use peripheral_core::*;
-use peripheral_runtime::{ipc, state::Store};
+use peripheral_runtime::{ipc, state::Store, transport::FakeTransport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::ClientOptions;
 
@@ -30,6 +30,7 @@ fn stub_scan() -> Vec<Device> {
             step: 100,
             current: 800,
         }),
+        writable: true,
         readings: Vec::new(),
         hardware: Some(HardwareId {
             vid: 0x373b,
@@ -92,7 +93,7 @@ async fn full_session_over_named_pipe() {
     let pipe_name = unique_pipe("e2e");
     let server = tokio::spawn({
         let pipe_name = pipe_name.clone();
-        async move { ipc::serve(Store::new(), &pipe_name, stub_scan).await }
+        async move { ipc::serve(Store::new(), &pipe_name, stub_scan, FakeTransport::new()).await }
     });
 
     let mut pipe = connect(&pipe_name).await;
@@ -161,7 +162,7 @@ async fn wrong_protocol_version_is_refused() {
     let pipe_name = unique_pipe("proto");
     let server = tokio::spawn({
         let pipe_name = pipe_name.clone();
-        async move { ipc::serve(Store::new(), &pipe_name, stub_scan).await }
+        async move { ipc::serve(Store::new(), &pipe_name, stub_scan, FakeTransport::new()).await }
     });
 
     let mut pipe = connect(&pipe_name).await;

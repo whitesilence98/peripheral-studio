@@ -19,6 +19,8 @@ pub enum Action {
     Select(DeviceId),
     Close,
     Refresh,
+    /// The user committed a DPI value. `app.rs` turns this into a request.
+    SetDpi(DeviceId, u16),
 }
 
 #[derive(Debug, Default, Clone)]

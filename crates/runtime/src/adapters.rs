@@ -1,7 +1,9 @@
-//! Compiled-in read-only adapters (M2).
+//! Compiled-in adapters (M2).
 //!
-//! Every function here may only *read*. There is no write path in this module,
-//! and none may be added without explicit authorization (plan §6, §7).
+//! Reading is the default: every `read` below only queries. The single exception is
+//! the VXE dongle, whose DPI stage has a documented and read-back-verified write
+//! frame (`atk::write_dpi`), so that device alone is marked `writable`. Nothing
+//! here mutates a device without that authorization (plan §6, §7).
 //!
 //! Matching is on exact vendor/product id plus the interface usage page the
 //! protocol actually lives on. Never on a product or brand string (§5).
@@ -22,8 +24,32 @@ pub fn augment(devices: &mut [Device]) {
         match (hw.vid, hw.pid) {
             (0x05ac, 0x024f) => apply(device, via::read()),
             (0x1462, 0x7d99) => apply(device, msi::read()),
-            (0x373b, 0x1085) => vxe::apply(device),
-            _ => {}
+            (0x373b, 0x1085) => {
+                vxe::apply(device);
+                // The only device with a verified write frame; the UI reads this
+                // flag to decide whether its DPI slider may do anything.
+                device.writable = device.dpi.is_some();
+            }
+            (vid, pid) => describe(device, vid, pid),
+        }
+    }
+}
+
+/// Read the device's own report descriptor and report whether it declares a
+/// control channel at all.
+///
+/// This is the one thing a WebHID client cannot do: the browser exposes a
+/// collection's top-level usage and nothing else, so a client must hard-code
+/// report sizes. `HidP_GetCaps` answers from the device's own descriptor.
+///
+/// Read-only: opens `GENERIC_READ` and sends nothing. Finding a channel only means
+/// we can *talk* to the device, so `writable` stays untouched (plan §7).
+fn describe(device: &mut Device, vid: u16, pid: u16) {
+    let caps = crate::descriptor::describe_device(vid, pid);
+    if let Some(line) = crate::descriptor::summary(&caps) {
+        device.readings.push(line);
+        if device.source == Source::HidReadOnly {
+            device.source = Source::AdapterReadOnly;
         }
     }
 }
