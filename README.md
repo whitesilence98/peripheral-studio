@@ -55,7 +55,7 @@ GENERIC_READ is denied — expected, not a bug.
 | `crates/runtime/src/transport.rs` | `Transport` trait + fake/denied impls |
 | `crates/runtime/src/ipc.rs` | bounded named-pipe server, request handling |
 | `crates/desktop/src/ipc.rs` | pipe client, reader/writer threads |
-| `crates/desktop/src/shell/` | view layer: `top_bar`, `rail`, `grid`, `device_card`, `detail` |
+| `crates/desktop/src/shell/` | view layer: `rail`, `grid`, `device_card`, `detail` |
 | `crates/desktop/src/app.rs` | app state, IPC drain, auto-rescan; turns view `Action`s into effects |
 
 ### UI shell

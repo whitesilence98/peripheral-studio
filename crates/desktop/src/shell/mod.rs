@@ -7,9 +7,8 @@ pub mod detail;
 pub mod device_card;
 pub mod grid;
 pub mod rail;
-pub mod top_bar;
 
-use egui::{Context, Frame, Margin};
+use egui::{Align, Context, Frame, Layout, Margin};
 use peripheral_core::{Device, DeviceId, Revision};
 use peripheral_ui::theme::{Theme, Tokens};
 
@@ -73,18 +72,13 @@ impl Shell {
         let t = self.tokens();
         let mut actions = Vec::new();
 
-        egui::TopBottomPanel::top("top")
-            .exact_height(top_bar::HEIGHT)
-            .frame(Frame::new().fill(t.bg_rail))
-            .show(ctx, |ui| top_bar::show(ui, t, devices.len()));
-
         egui::TopBottomPanel::bottom("status")
             .frame(
                 Frame::new()
                     .fill(t.bg_rail)
                     .inner_margin(Margin::symmetric(16, 6)),
             )
-            .show(ctx, |ui| status_line(ui, t, link, status));
+            .show(ctx, |ui| status_line(ui, t, link, status, devices.len()));
 
         egui::SidePanel::left("rail")
             .resizable(false)
@@ -143,7 +137,13 @@ impl Shell {
     }
 }
 
-fn status_line(ui: &mut egui::Ui, t: &Tokens, link: &str, status: &Status) {
+fn status_line(
+    ui: &mut egui::Ui,
+    t: &Tokens,
+    link: &str,
+    status: &Status,
+    count: usize,
+) {
     ui.horizontal_centered(|ui| {
         let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
         let connected = link == "connected to runtime";
@@ -157,6 +157,12 @@ fn status_line(ui: &mut egui::Ui, t: &Tokens, link: &str, status: &Status) {
             Status::Ok(text) => ui.colored_label(t.ok, text),
             Status::Error(text) => ui.colored_label(t.danger, text),
         };
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.colored_label(
+                t.text_disabled,
+                format!("{count} device{}", if count == 1 { "" } else { "s" }),
+            );
+        });
     });
 }
 
