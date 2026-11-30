@@ -51,7 +51,7 @@ impl Client {
 fn reader(msg_tx: Sender<Msg>, cmd_tx: Sender<Cmd>, ctx: eframe::egui::Context) {
     let mut delay = Duration::from_millis(250);
     loop {
-        if session(&msg_tx, &cmd_tx).is_ok() {
+        if session(&msg_tx, &cmd_tx, &ctx).is_ok() {
             delay = Duration::from_millis(250);
         }
         ctx.request_repaint();
@@ -60,7 +60,11 @@ fn reader(msg_tx: Sender<Msg>, cmd_tx: Sender<Cmd>, ctx: eframe::egui::Context) 
     }
 }
 
-fn session(msg_tx: &Sender<Msg>, cmd_tx: &Sender<Cmd>) -> Result<(), String> {
+fn session(
+    msg_tx: &Sender<Msg>,
+    cmd_tx: &Sender<Cmd>,
+    ctx: &eframe::egui::Context,
+) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -102,6 +106,10 @@ fn session(msg_tx: &Sender<Msg>, cmd_tx: &Sender<Cmd>) -> Result<(), String> {
             ServerMsg::Hello { .. } => return Err("duplicate handshake".into()),
         };
         delivered.map_err(|_| "ui gone".to_string())?;
+        // Wake the UI for every delivered message. Without this the frame that
+        // requested the snapshot goes idle before the reply lands, so the grid
+        // stays empty until the user happens to move the mouse.
+        ctx.request_repaint();
     }
 }
 

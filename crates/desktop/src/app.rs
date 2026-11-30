@@ -91,10 +91,11 @@ impl eframe::App for App {
         if due && self.link == "connected to runtime" {
             self.request_snapshot();
         }
-        // Event-driven: one repaint when the next scan is due, nothing while
-        // idle (plan §4 — no unconditional 60/120 fps loop).
-        if due {
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        // Wake up to run the next scan. Replies themselves are delivered by the
+        // IPC reader thread, which requests its own repaint, so this only has to
+        // match the rescan interval.
+        if self.link == "connected to runtime" {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
 
         let actions = self
