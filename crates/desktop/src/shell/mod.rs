@@ -125,7 +125,14 @@ impl Shell {
                                     actions.push(action);
                                 }
                             }
-                            None => grid::show(ui, t, &visible, self.selected, &mut actions),
+                            None => grid::show(
+                                ui,
+                                t,
+                                &visible,
+                                self.selected,
+                                &mut actions,
+                                link == "connected to runtime",
+                            ),
                         }
                     });
             });

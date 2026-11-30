@@ -12,9 +12,10 @@ pub fn show(
     devices: &[Device],
     selected: Option<DeviceId>,
     actions: &mut Vec<Action>,
+    connected: bool,
 ) {
     if devices.is_empty() {
-        if empty_state(ui, t) {
+        if empty_state(ui, t, connected) {
             actions.push(Action::Refresh);
         }
         return;
@@ -83,18 +84,28 @@ fn add_tile(ui: &mut Ui, t: &Tokens) -> bool {
     response.clicked()
 }
 
-fn empty_state(ui: &mut Ui, t: &Tokens) -> bool {
+fn empty_state(ui: &mut Ui, t: &Tokens, connected: bool) -> bool {
     let mut rescan = false;
     let rect = Rect::from_center_size(ui.max_rect().center(), Vec2::new(360.0, 150.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.vertical_centered(|ui| {
         ui.add_space(10.0);
-        ui.colored_label(t.text_primary, egui::RichText::new("No devices found").size(16.0));
+        // An empty list has two very different causes, and saying the wrong one
+        // sends the user plugging devices in when the runtime is simply down.
+        let (title, body) = if connected {
+            (
+                "No HID devices found",
+                "Plug a keyboard or mouse in; it appears within a couple of seconds.",
+            )
+        } else {
+            (
+                "Runtime not connected",
+                "The background runtime that scans HID devices is not running.\nStart it with .\\run.ps1, then press Scan now.",
+            )
+        };
+        ui.colored_label(t.text_primary, egui::RichText::new(title).size(16.0));
         ui.add_space(6.0);
-        ui.colored_label(
-            t.text_secondary,
-            "Plug a keyboard or mouse in. Windows notifies the runtime\nand it appears here within a couple of seconds.",
-        );
+        ui.colored_label(t.text_secondary, body);
         ui.add_space(12.0);
         if ui
             .add(

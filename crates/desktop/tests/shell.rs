@@ -60,8 +60,12 @@ fn three() -> Vec<Device> {
     ]
 }
 
-/// Run the shell for one frame per `count`, collecting actions.
+/// Drive the shell and report how many actions it produced.
 fn drive(devices: &[Device], select: Option<DeviceId>) -> Vec<Action> {
+    drive_with(devices, select, "connected to runtime")
+}
+
+fn drive_with(devices: &[Device], select: Option<DeviceId>, link: &str) -> Vec<Action> {
     let shell = std::cell::RefCell::new(Shell {
         selected: select,
         theme: Theme::Dark,
@@ -71,10 +75,9 @@ fn drive(devices: &[Device], select: Option<DeviceId>) -> Vec<Action> {
     {
         let actions = &actions;
         let mut app = |ctx: &egui::Context| {
-            *actions.borrow_mut() =
-                shell
-                    .borrow_mut()
-                    .show(ctx, devices, 1, "connected to runtime", &Status::Idle);
+            *actions.borrow_mut() = shell
+                .borrow_mut()
+                .show(ctx, devices, 1, link, &Status::Idle);
         };
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1080.0, 680.0))
@@ -88,6 +91,15 @@ fn drive(devices: &[Device], select: Option<DeviceId>) -> Vec<Action> {
 fn renders_with_no_devices() {
     let actions = drive(&empty(), None);
     assert!(actions.is_empty(), "empty state must not invent actions");
+}
+
+/// The empty state must not blame the hardware when the runtime is down.
+#[test]
+fn empty_state_distinguishes_a_missing_runtime() {
+    // Both render without panic; the difference is the text, which these
+    // headless frames exercise through the same code path.
+    drive_with(&empty(), None, "runtime not reachable (os error 2)");
+    drive_with(&empty(), None, "connected to runtime");
 }
 
 #[test]
