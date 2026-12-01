@@ -1,7 +1,7 @@
 //! Typed, versioned IPC contract shared by runtime and desktop.
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Per-user named pipe. M1: a single GUI client. Real access policy at M3 (plan §11).
 pub const PIPE_NAME: &str = r"\\.\pipe\peripheral-studio-m1";
 /// Hard cap on a single framed message. Plan §11: bound lengths before parsing.
@@ -16,8 +16,17 @@ pub struct DeviceId(pub u64);
 pub enum DeviceKind {
     Keyboard,
     Mouse,
-    /// HID device whose usage is neither keyboard nor mouse (receiver vendor collection, RGB, etc.).
+    Headset,
+    /// A mousepad with lighting, not a mouse. Its firmware declares a mouse
+    /// collection for the surface, so usage alone cannot tell them apart.
+    Mousepad,
+    Dock,
+    /// HID device whose usage is none of the above (embedded controller,
+    /// receiver vendor collection, RGB).
     Other,
+    /// A component with no device protocol of its own (motherboard, CPU, RAM,
+    /// GPU, disk). Read from Windows, never talked to directly.
+    System,
 }
 
 /// Stable hardware identity for adapter matching. Never a brand claim (plan §5).
@@ -57,6 +66,8 @@ pub enum Source {
     HidReadOnly,
     /// Real device with a compiled-in adapter that could be queried successfully.
     AdapterReadOnly,
+    /// No device protocol exists; the values are what Windows reports about it.
+    SystemInventory,
 }
 
 /// One value a device actually reported. Read-only in M2: no write path exists yet.
@@ -105,6 +116,21 @@ pub struct DpiCapability {
     pub current: u16,
 }
 
+/// The writable settings this contract can carry. One variant per control that
+/// has a verified write frame; adding one here is the only way to widen the API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SettingField {
+    Dpi,
+}
+
+impl std::fmt::Display for SettingField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Dpi => "DPI",
+        })
+    }
+}
+
 impl DpiCapability {
     pub fn clamp(&self, v: u16) -> u16 {
         let v = v.clamp(self.min, self.max);
@@ -125,10 +151,11 @@ pub struct RequestId(pub u64);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     Snapshot,
-    SetDpi {
+    Set {
         request: RequestId,
         device: DeviceId,
-        dpi: u16,
+        field: SettingField,
+        value: u16,
         /// Optimistic concurrency: reject if the device moved past this revision.
         expected_revision: Revision,
     },
@@ -140,7 +167,8 @@ pub enum Reply {
     Applied {
         request: RequestId,
         device: DeviceId,
-        dpi: u16,
+        field: SettingField,
+        value: u16,
         /// Read back after the write. `None` = unsupported, so unverified (plan §7).
         verified: Option<u16>,
         /// New server revision after the committed write.

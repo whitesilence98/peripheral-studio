@@ -1,15 +1,16 @@
 //! Transport boundary. The real HID implementation is the only writer in the
 //! runtime, and it is verified: a write is only reported as applied when the
 //! device reads back the value that was written (plan §7).
-use peripheral_core::{DeviceId, HardwareId};
+use peripheral_core::{DeviceId, HardwareId, SettingField};
 
 pub trait Transport {
-    /// Apply a DPI value; `Ok(None)` means the device cannot read back.
-    fn write_dpi(
+    /// Apply one setting; `Ok(None)` means the device cannot read back.
+    fn write_setting(
         &mut self,
         hardware: HardwareId,
         device: DeviceId,
-        dpi: u16,
+        field: SettingField,
+        value: u16,
     ) -> Result<Option<u16>, String>;
 }
 
@@ -24,13 +25,14 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
-    fn write_dpi(
+    fn write_setting(
         &mut self,
         _hardware: HardwareId,
         _device: DeviceId,
-        dpi: u16,
+        _field: SettingField,
+        value: u16,
     ) -> Result<Option<u16>, String> {
-        Ok(Some(dpi))
+        Ok(Some(value))
     }
 }
 
@@ -40,11 +42,12 @@ pub struct DeniedTransport;
 
 #[cfg(test)]
 impl Transport for DeniedTransport {
-    fn write_dpi(
+    fn write_setting(
         &mut self,
         _hardware: HardwareId,
         _device: DeviceId,
-        _dpi: u16,
+        _field: SettingField,
+        _value: u16,
     ) -> Result<Option<u16>, String> {
         Err("access denied".into())
     }
@@ -55,15 +58,16 @@ impl Transport for DeniedTransport {
 pub struct HidTransport;
 
 impl Transport for HidTransport {
-    fn write_dpi(
+    fn write_setting(
         &mut self,
         hardware: HardwareId,
         _device: DeviceId,
-        dpi: u16,
+        field: SettingField,
+        value: u16,
     ) -> Result<Option<u16>, String> {
         match (hardware.vid, hardware.pid) {
-            (0x373b, 0x1085) => crate::atk::write_dpi(dpi),
-            (vid, pid) => Err(format!("no DPI write path for {vid:04x}:{pid:04x}")),
+            (0x373b, 0x1085) => crate::atk::write_setting(field, value),
+            (vid, pid) => Err(format!("no write path for {vid:04x}:{pid:04x}")),
         }
     }
 }
@@ -83,7 +87,7 @@ mod tests {
     fn fake_echoes_write() {
         assert_eq!(
             FakeTransport::new()
-                .write_dpi(hw(), DeviceId(1), 1600)
+                .write_setting(hw(), DeviceId(1), SettingField::Dpi, 1600)
                 .unwrap(),
             Some(1600)
         );
@@ -91,7 +95,11 @@ mod tests {
 
     #[test]
     fn denied_transport_never_succeeds() {
-        assert!(DeniedTransport.write_dpi(hw(), DeviceId(1), 1600).is_err());
+        assert!(
+            DeniedTransport
+                .write_setting(hw(), DeviceId(1), SettingField::Dpi, 1600)
+                .is_err()
+        );
     }
 
     /// The dispatch table must reject anything the read adapters do not cover,
@@ -99,15 +107,16 @@ mod tests {
     #[test]
     fn unknown_hardware_is_refused_before_any_hid_call() {
         let err = HidTransport
-            .write_dpi(
+            .write_setting(
                 HardwareId {
                     vid: 0x1532,
                     pid: 0xb007,
                 },
                 DeviceId(1),
+                SettingField::Dpi,
                 1600,
             )
             .unwrap_err();
-        assert!(err.contains("no DPI write path"), "{err}");
+        assert!(err.contains("no write path"), "{err}");
     }
 }

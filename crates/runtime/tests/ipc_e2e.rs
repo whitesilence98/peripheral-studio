@@ -106,17 +106,19 @@ async fn full_session_over_named_pipe() {
     let rev = snapshot.revision;
     write_msg(
         &mut pipe,
-        &ClientMsg::Request(Request::SetDpi {
+        &ClientMsg::Request(Request::Set {
             request: RequestId(1),
             device,
-            dpi: 1600,
+            field: SettingField::Dpi,
+            value: 1600,
             expected_revision: rev,
         }),
     )
     .await;
 
     let ServerMsg::Reply(Reply::Applied {
-        dpi,
+        field,
+        value,
         verified,
         revision,
         ..
@@ -124,17 +126,19 @@ async fn full_session_over_named_pipe() {
     else {
         panic!("expected applied reply")
     };
-    assert_eq!(dpi, 1600);
+    assert_eq!(field, SettingField::Dpi);
+    assert_eq!(value, 1600);
     assert_eq!(verified, Some(1600));
     assert!(revision > rev);
 
     // A stale revision must be rejected, not silently applied.
     write_msg(
         &mut pipe,
-        &ClientMsg::Request(Request::SetDpi {
+        &ClientMsg::Request(Request::Set {
             request: RequestId(2),
             device,
-            dpi: 3200,
+            field: SettingField::Dpi,
+            value: 3200,
             expected_revision: rev,
         }),
     )

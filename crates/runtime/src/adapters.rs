@@ -14,6 +14,9 @@ use peripheral_core::{Device, Reading, Source};
 pub fn scan() -> Vec<Device> {
     let mut devices = crate::discovery::enumerate();
     augment(&mut devices);
+    // Appended after `augment`, so no HID descriptor query is ever pointed at a
+    // component that has no HID interface.
+    devices.extend(crate::system::scan());
     devices
 }
 
@@ -46,11 +49,16 @@ pub fn augment(devices: &mut [Device]) {
 /// we can *talk* to the device, so `writable` stays untouched (plan §7).
 fn describe(device: &mut Device, vid: u16, pid: u16) {
     let caps = crate::descriptor::describe_device(vid, pid);
-    if let Some(line) = crate::descriptor::summary(&caps) {
-        device.readings.push(line);
-        if device.source == Source::HidReadOnly {
-            device.source = Source::AdapterReadOnly;
-        }
+    let lines = crate::descriptor::lines(&caps);
+    if lines.is_empty() {
+        return;
+    }
+    device.readings.push(crate::descriptor::summary(&caps).unwrap_or_else(|| {
+        Reading::new("collection", "descriptor unreadable")
+    }));
+    device.readings.extend(lines);
+    if device.source == Source::HidReadOnly {
+        device.source = Source::AdapterReadOnly;
     }
 }
 

@@ -3,13 +3,15 @@
 //! Nothing here talks to the runtime or to hardware. Every function returns
 //! [`Action`]s and `app.rs` decides what to do with them, so the whole shell is
 //! testable without IPC (`tests/shell.rs`).
+pub mod art;
 pub mod detail;
 pub mod device_card;
 pub mod grid;
+pub mod overview;
 pub mod rail;
 
 use egui::{Align, Context, Frame, Layout, Margin};
-use peripheral_core::{Device, DeviceId, Revision};
+use peripheral_core::{Device, DeviceId, Revision, SettingField};
 use peripheral_ui::theme::{Theme, Tokens};
 
 /// What the user did this frame. Empty most frames.
@@ -18,8 +20,8 @@ pub enum Action {
     Select(DeviceId),
     Close,
     Refresh,
-    /// The user committed a DPI value. `app.rs` turns this into a request.
-    SetDpi(DeviceId, u16),
+    /// The user committed a setting value. `app.rs` turns this into a request.
+    Set(DeviceId, SettingField, u16),
 }
 
 #[derive(Debug, Default, Clone)]
@@ -35,6 +37,10 @@ pub struct Shell {
     pub category: rail::Category,
     pub selected: Option<DeviceId>,
     pub theme: Theme,
+    pub art: art::Art,
+    /// `true` = the "This machine" page instead of the device grid. Lives here
+    /// rather than in `Category` because it is not a bucket of devices.
+    pub overview: bool,
 }
 
 impl Default for Shell {
@@ -43,6 +49,8 @@ impl Default for Shell {
             category: rail::Category::All,
             selected: None,
             theme: Theme::Dark,
+            art: art::Art::default(),
+            overview: false,
         }
     }
 }
@@ -89,8 +97,15 @@ impl Shell {
                     .inner_margin(Margin::symmetric(10, 12)),
             )
             .show(ctx, |ui| {
-                if let Some(action) = rail::show(ui, t, &mut self.category, devices) {
+                let (action, picked) =
+                    rail::show(ui, t, &mut self.category, devices, &mut self.overview);
+                if let Some(action) = action {
                     actions.push(action);
+                }
+                // Any category click leaves the detail view, so the grid for the
+                // picked bucket is what the click actually shows.
+                if picked {
+                    self.selected = None;
                 }
             });
 
@@ -116,8 +131,18 @@ impl Shell {
                             .selected
                             .and_then(|id| devices.iter().find(|d| d.id == id))
                         {
+                            // The machine page is not a device, so it wins over
+                            // a stale selection rather than replacing it.
+                            _ if self.overview => {
+                                if overview::show(ui, t, devices) {
+                                    actions.push(Action::Refresh);
+                                }
+                            }
                             Some(device) => {
-                                if let Some(action) = detail::show(ui, t, device, revision) {
+                                let art = device
+                                    .hardware
+                                    .and_then(|hw| self.art.texture(ctx, hw));
+                                if let Some(action) = detail::show(ui, t, device, revision, art) {
                                     actions.push(action);
                                 }
                             }
@@ -128,6 +153,7 @@ impl Shell {
                                 self.selected,
                                 &mut actions,
                                 link == "connected to runtime",
+                                Some(&mut self.art),
                             ),
                         }
                     });
@@ -171,5 +197,6 @@ pub fn source_note(source: peripheral_core::Source) -> &'static str {
     match source {
         peripheral_core::Source::HidReadOnly => "detected — no adapter, read-only",
         peripheral_core::Source::AdapterReadOnly => "adapter read-only — no writes",
+        peripheral_core::Source::SystemInventory => "reported by Windows — read-only, no device protocol",
     }
 }

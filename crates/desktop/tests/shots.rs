@@ -56,9 +56,76 @@ fn three() -> Vec<Device> {
     ]
 }
 
+/// The shape `system.rs` actually returns on this machine, shortened.
+fn with_system() -> Vec<Device> {
+    let sys = |id: u64, role: &str, name: &str, values: &[(&str, &str)]| Device {
+        id: DeviceId(id),
+        name: format!("{role}: {name}"),
+        kind: DeviceKind::System,
+        connection: Connection::Detected,
+        source: Source::SystemInventory,
+        dpi: None,
+        writable: false,
+        readings: values
+            .iter()
+            .map(|(l, v)| Reading {
+                label: (*l).into(),
+                value: (*v).into(),
+            })
+            .collect(),
+        hardware: None,
+    };
+    let mut devices = three();
+    devices.push(sys(
+        10,
+        "Motherboard",
+        "Gigabyte Technology Co., Ltd. B760M DS3H DDR4",
+        &[
+            ("manufacturer", "Gigabyte Technology Co., Ltd."),
+            ("version", "x.x"),
+        ],
+    ));
+    devices.push(sys(11, "BIOS", "F11", &[("vendor", "American Megatrends")]));
+    devices.push(sys(
+        12,
+        "CPU",
+        "12th Gen Intel(R) Core(TM) i7-12700",
+        &[("cores", "12 physical / 20 logical"), ("socket", "U3E1")],
+    ));
+    devices.push(sys(
+        13,
+        "RAM - Controller1-ChannelA-DIMM1",
+        "JM3200HLE-16G",
+        &[("size", "16 GB"), ("speed", "3200 MT/s configured"), ("slots", "1 of 4 populated")],
+    ));
+    devices.push(sys(
+        14,
+        "GPU",
+        "Intel(R) UHD Graphics 770",
+        &[("driver", "32.0.101")],
+    ));
+    devices.push(sys(
+        15,
+        "Disk 1",
+        "Samsung SSD 980 500GB",
+        &[("size", "465 GB"), ("interface", "SCSI")],
+    ));
+    devices
+}
+
 fn render(name: &str, devices: &[Device], selected: Option<DeviceId>) -> bool {
+    render_with(name, devices, selected, false)
+}
+
+fn render_with(
+    name: &str,
+    devices: &[Device],
+    selected: Option<DeviceId>,
+    overview: bool,
+) -> bool {
     let shell = RefCell::new(Shell {
         selected,
+        overview,
         theme: Theme::Dark,
         ..Default::default()
     });
@@ -104,5 +171,9 @@ fn renders_reference_screens() {
     assert!(
         render("04-detail-keyboard", &three(), Some(DeviceId(1))),
         "keyboard detail render failed"
+    );
+    assert!(
+        render_with("05-overview", &with_system(), None, true),
+        "overview render failed"
     );
 }

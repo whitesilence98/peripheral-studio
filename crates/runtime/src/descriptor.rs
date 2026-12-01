@@ -35,6 +35,28 @@ impl Capability {
     }
 }
 
+/// One line per declared collection: usage page/usage, the three report sizes,
+/// and the vendor channel when there is one.
+///
+/// Read-only: every number here is the device's own descriptor, sent nothing.
+/// A device with several channels shows several lines rather than one summary
+/// that hides the rest — the whole reason a vendor page was missed on `1532:b007`
+/// for three iterations is that only the top-level usage was visible.
+pub fn lines(caps: &[Capability]) -> Vec<Reading> {
+    caps.iter()
+        .map(|c| {
+            let mut value = format!(
+                "top {:#06x}:{:#06x}  in {} out {} feature {}",
+                c.usage_page, c.usage, c.input_bytes, c.output_bytes, c.feature_bytes
+            );
+            if let Some((page, usage)) = c.vendor {
+                value.push_str(&format!("  vendor {page:#06x}:{usage:#04x}"));
+            }
+            Reading::new("collection", value)
+        })
+        .collect()
+}
+
 /// One honest line for the detail pane. `None` when the collection declares no
 /// vendor channel, so a device without one produces no noise.
 pub fn summary(caps: &[Capability]) -> Option<Reading> {
@@ -50,8 +72,22 @@ pub fn summary(caps: &[Capability]) -> Option<Reading> {
             format!("{page:#06x}:{usage:#04x} {kind} {len} B"),
         ));
     }
-    // A device that declares none is worth saying out loud: it is why no settings
-    // can ever come from it, and it is not a bug in the reader.
+    // No named vendor usage, but a report a caller could still write into. Saying
+    // "read-only" here would be false: the device declares the channel, Windows
+    // just does not attribute a usage to it. Report the size, claim no page.
+    if let Some(c) = caps.iter().find(|c| c.writable()) {
+        let (kind, len) = if c.feature_bytes > 0 {
+            ("feature", c.feature_bytes)
+        } else {
+            ("output", c.output_bytes)
+        };
+        return Some(Reading::new(
+            "control channel",
+            format!("{kind} {len} B, page unattributed"),
+        ));
+    }
+    // Truly no report to write into: that is why no settings can ever come from
+    // it, and it is not a bug in the reader.
     caps.first()
         .map(|_| Reading::new("control channel", "none declared — read-only device"))
 }
@@ -189,6 +225,26 @@ mod tests {
     }
 
     #[test]
+    fn every_collection_gets_its_own_line() {
+        let caps = [
+            cap(0x0001, 0, None),
+            cap(0x000c, 90, Some((0xff00, 0x0002))),
+        ];
+        let lines = lines(&caps);
+        assert_eq!(lines.len(), 2, "a second channel must not be hidden");
+        assert_eq!(lines[0].value, "top 0x0001:0x0001  in 0 out 0 feature 0");
+        assert_eq!(
+            lines[1].value,
+            "top 0x000c:0x0001  in 0 out 0 feature 90  vendor 0xff00:0x02"
+        );
+    }
+
+    #[test]
+    fn no_collections_means_no_lines() {
+        assert!(lines(&[]).is_empty());
+    }
+
+    #[test]
     fn a_vendor_page_inside_a_feature_report_is_the_control_channel() {
         // The measured shape of 1532:b007 MI_03: top-level 0x000c:0x0001, but the
         // vendor page lives inside a 90-byte feature report.
@@ -199,6 +255,15 @@ mod tests {
         let line = summary(&caps).unwrap();
         assert_eq!(line.label, "control channel");
         assert_eq!(line.value, "0xff00:0x02 feature 90 B");
+    }
+
+    #[test]
+    fn an_unattributed_report_is_not_called_read_only() {
+        // Measured on 1532:0c08 and 1532:0f21: a 91-byte feature report with no
+        // vendor usage anywhere, because the payload is an unlabelled array.
+        let caps = [cap(0x000c, 91, None)];
+        let line = summary(&caps).unwrap();
+        assert_eq!(line.value, "feature 91 B, page unattributed");
     }
 
     #[test]

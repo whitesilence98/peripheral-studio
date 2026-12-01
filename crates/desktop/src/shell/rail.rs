@@ -15,13 +15,21 @@ pub enum Category {
     All,
     Keyboards,
     Mice,
+    Headsets,
+    Mousepads,
+    Docks,
+    Components,
     Other,
 }
 
-pub const ALL: [Category; 4] = [
+pub const ALL: [Category; 8] = [
     Category::All,
     Category::Keyboards,
     Category::Mice,
+    Category::Headsets,
+    Category::Mousepads,
+    Category::Docks,
+    Category::Components,
     Category::Other,
 ];
 
@@ -31,6 +39,10 @@ impl Category {
             Self::All => "All devices",
             Self::Keyboards => "Keyboards",
             Self::Mice => "Mice",
+            Self::Headsets => "Headsets",
+            Self::Mousepads => "Mousepads",
+            Self::Docks => "Docks",
+            Self::Components => "Components",
             Self::Other => "Other",
         }
     }
@@ -40,6 +52,10 @@ impl Category {
             Self::All => true,
             Self::Keyboards => kind == DeviceKind::Keyboard,
             Self::Mice => kind == DeviceKind::Mouse,
+            Self::Headsets => kind == DeviceKind::Headset,
+            Self::Mousepads => kind == DeviceKind::Mousepad,
+            Self::Docks => kind == DeviceKind::Dock,
+            Self::Components => kind == DeviceKind::System,
             Self::Other => kind == DeviceKind::Other,
         }
     }
@@ -49,9 +65,24 @@ impl Category {
     }
 }
 
-pub fn show(ui: &mut Ui, t: &Tokens, current: &mut Category, devices: &[Device]) -> Option<Action> {
+pub fn show(
+    ui: &mut Ui,
+    t: &Tokens,
+    current: &mut Category,
+    devices: &[Device],
+    overview: &mut bool,
+) -> (Option<Action>, bool) {
     let mut clicked = None;
+    let mut picked = false;
     ui.add_space(2.0);
+
+    // The machine itself, above the device buckets: it is not a device and must
+    // not pretend to be one in the counts below.
+    if row(ui, t, "This machine", !*overview, None) {
+        *overview = true;
+        picked = true;
+    }
+    ui.add_space(10.0);
     ui.colored_label(t.text_disabled, "DEVICES");
     ui.add_space(6.0);
 
@@ -62,73 +93,11 @@ pub fn show(ui: &mut Ui, t: &Tokens, current: &mut Category, devices: &[Device])
         if count == 0 && category != Category::All {
             continue;
         }
-        let selected = *current == category;
-        let (rect, response) = ui.allocate_exact_size(ROW, Sense::click());
-        let id = response.id;
-        let hovered = response.hovered();
-
-        if selected {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(8), t.bg_card_active);
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    rect.left_top() + egui::vec2(0.0, 8.0),
-                    egui::vec2(3.0, rect.height() - 16.0),
-                ),
-                CornerRadius::same(2),
-                t.accent,
-            );
-        } else if hovered {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(8), t.bg_card_hover);
-        }
-
-        // Visible focus ring, only when reached by keyboard (plan §14).
-        if ui.memory(|m| m.has_focus(id)) {
-            ui.painter().rect_stroke(
-                rect.shrink(1.0),
-                CornerRadius::same(8),
-                (2.0, t.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-
-        let color = if selected || hovered {
-            t.text_primary
-        } else {
-            t.text_secondary
-        };
-        let text_pos = rect.left_center() + egui::vec2(14.0, 0.0);
-        ui.painter().text(
-            text_pos,
-            Align2::LEFT_CENTER,
-            category.label(),
-            FontId::proportional(13.0),
-            color,
-        );
-        ui.painter().text(
-            rect.right_center() - egui::vec2(12.0, 0.0),
-            Align2::RIGHT_CENTER,
-            count.to_string(),
-            FontId::monospace(11.5),
-            if selected { t.accent } else { t.text_disabled },
-        );
-
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                true,
-                selected,
-                category.label(),
-            )
-        });
-
-        if response.clicked() {
+        let selected = !*overview && *current == category;
+        if row(ui, t, category.label(), selected, Some(count)) {
             *current = category;
-            clicked = None; // selection lives in the rail; no device action
-        }
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            *overview = false;
+            picked = true;
         }
     }
 
@@ -141,5 +110,63 @@ pub fn show(ui: &mut Ui, t: &Tokens, current: &mut Category, devices: &[Device])
     {
         clicked = Some(Action::Refresh);
     }
-    clicked
+    (clicked, picked)
+}
+
+/// One rail row. `count` is `None` for "This machine", which has no device
+/// count and must not show a stray zero.
+fn row(ui: &mut Ui, t: &Tokens, label: &str, selected: bool, count: Option<usize>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(ROW, Sense::click());
+    let hovered = response.hovered();
+    if selected {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), t.bg_card_active);
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                rect.left_top() + egui::vec2(0.0, 8.0),
+                egui::vec2(3.0, rect.height() - 16.0),
+            ),
+            CornerRadius::same(2),
+            t.accent,
+        );
+    } else if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), t.bg_card_hover);
+    }
+    // Visible focus ring, only when reached by keyboard (plan §14).
+    if ui.memory(|m| m.has_focus(response.id)) {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            CornerRadius::same(8),
+            (2.0, t.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.painter().text(
+        rect.left_center() + egui::vec2(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        if selected || hovered {
+            t.text_primary
+        } else {
+            t.text_secondary
+        },
+    );
+    if let Some(n) = count {
+        ui.painter().text(
+            rect.right_center() - egui::vec2(12.0, 0.0),
+            Align2::RIGHT_CENTER,
+            n.to_string(),
+            FontId::monospace(11.5),
+            if selected { t.accent } else { t.text_disabled },
+        );
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
 }

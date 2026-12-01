@@ -96,18 +96,19 @@ async fn handle<T: Transport>(
 ) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
     Ok(match request {
         Request::Snapshot => Reply::Snapshot(refresh(store, scan).await?),
-        Request::SetDpi {
+        Request::Set {
             request,
             device,
-            dpi,
+            field,
+            value,
             expected_revision,
         } => {
             // Validate first so a rejected request cannot leave partial state.
-            match store.resolve_dpi(device, dpi, expected_revision) {
+            match store.resolve(device, field, value, expected_revision) {
                 Err(reason) => Reply::Rejected { request, reason },
-                Ok(dpi) => {
+                Ok(value) => {
                     let hardware = store.hardware(device);
-                    match hardware.map(|hw| transport.write_dpi(hw, device, dpi)) {
+                    match hardware.map(|hw| transport.write_setting(hw, device, field, value)) {
                         // No adapter owns a write path for this hardware.
                         None => Reply::Rejected {
                             request,
@@ -118,22 +119,23 @@ async fn handle<T: Transport>(
                             // A write the device did not confirm is not applied.
                             // Reporting success here would put a number in the UI
                             // that the hardware never accepted (plan §7).
-                            if verified != Some(dpi) {
+                            if verified != Some(value) {
                                 return Ok(Reply::Rejected {
                                     request,
                                     reason: match verified {
                                         Some(other) => format!(
-                                            "device read back {other}, not {dpi}"
+                                            "device read back {other}, not {value}"
                                         ),
                                         None => "device cannot confirm the write".into(),
                                     },
                                 });
                             }
-                            store.commit_dpi(device, dpi)?;
+                            store.commit(device, field, value)?;
                             Reply::Applied {
                                 request,
                                 device,
-                                dpi,
+                                field,
+                                value,
                                 verified,
                                 revision: store.revision(),
                             }
@@ -192,10 +194,11 @@ mod tests {
         let reply = handle(
             &mut store,
             &mut t,
-            Request::SetDpi {
+            Request::Set {
                 request: RequestId(1),
                 device: DeviceId(1),
-                dpi: 1600,
+                field: SettingField::Dpi,
+                value: 1600,
                 expected_revision: rev,
             },
             no_devices,
@@ -231,10 +234,11 @@ mod tests {
         let reply = handle(
             &mut store,
             &mut t,
-            Request::SetDpi {
+            Request::Set {
                 request: RequestId(7),
                 device: DeviceId(1),
-                dpi: 1600,
+                field: SettingField::Dpi,
+                value: 1600,
                 expected_revision: before.revision,
             },
             no_devices,
@@ -274,10 +278,11 @@ mod tests {
         let reply = handle(
             &mut store,
             &mut t,
-            Request::SetDpi {
+            Request::Set {
                 request: RequestId(2),
                 device: DeviceId(2),
-                dpi: 800,
+                field: SettingField::Dpi,
+                value: 800,
                 expected_revision: rev,
             },
             no_devices,

@@ -2165,6 +2165,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "peripheral-core",
  "peripheral-ui",
  "serde",

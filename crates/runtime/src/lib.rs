@@ -6,4 +6,5 @@ pub mod descriptor;
 pub mod discovery;
 pub mod ipc;
 pub mod state;
+pub mod system;
 pub mod transport;

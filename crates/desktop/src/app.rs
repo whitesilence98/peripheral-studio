@@ -54,8 +54,8 @@ impl App {
                 Msg::Event(Event::Resync { .. }) => {
                     self.client.send(ClientMsg::Request(Request::Snapshot));
                 }
-                Msg::Reply(Reply::Applied { dpi, .. }) => {
-                    self.status = Status::Ok(format!("DPI set to {dpi}"));
+                Msg::Reply(Reply::Applied { field, value, .. }) => {
+                    self.status = Status::Ok(format!("{field} set to {value}"));
                     // The runtime bumped its revision; a snapshot is the only
                     // way to see the committed state, and it is cheap.
                     self.request_snapshot();
@@ -89,14 +89,15 @@ impl App {
 
     /// Optimistic-concurrency token, so a reply that arrives after the device
     /// changed underneath is rejected by the runtime rather than applied blind.
-    fn request_dpi(&mut self, device: DeviceId, dpi: u16) {
+    fn request_setting(&mut self, device: DeviceId, field: SettingField, value: u16) {
         let request = RequestId(self.next_request);
         self.next_request += 1;
         self.status = Status::Idle;
-        self.client.send(ClientMsg::Request(Request::SetDpi {
+        self.client.send(ClientMsg::Request(Request::Set {
             request,
             device,
-            dpi,
+            field,
+            value,
             expected_revision: self.revision,
         }));
     }
@@ -128,7 +129,7 @@ impl eframe::App for App {
                 Action::Select(id) => self.shell.selected = Some(id),
                 Action::Close => self.shell.selected = None,
                 Action::Refresh => self.request_snapshot(),
-                Action::SetDpi(id, dpi) => self.request_dpi(id, dpi),
+                Action::Set(id, field, value) => self.request_setting(id, field, value),
             }
         }
     }

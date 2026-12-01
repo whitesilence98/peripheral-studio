@@ -48,7 +48,10 @@ pub fn enumerate() -> Vec<Device> {
         if out.len() >= 32 {
             break;
         }
-        let name = name.unwrap_or_else(|| "Unknown HID device".into());
+        let (fallback_name, kind) = lookup(vid, pid)
+            .map(|(name, kind)| (name.to_owned(), kind))
+            .unwrap_or_else(|| (unnamed(kind), kind));
+        let name = name.unwrap_or(fallback_name);
         out.push(Device {
             // Stable across rescans and reboots: derived from the USB ids, not a
             // list index, so a device never appears to change identity.
@@ -108,13 +111,50 @@ fn rank(kind: DeviceKind) -> u8 {
     match kind {
         DeviceKind::Keyboard => 2,
         DeviceKind::Mouse => 1,
-        DeviceKind::Other => 0,
+        _ => 0,
     }
+}
+
+/// Devices whose primary collection does not say what the device is.
+///
+/// A mousepad declares a mouse collection for its surface, a headset declares
+/// consumer controls, a dock declares a keyboard for its hotkey button. The
+/// descriptor gives no better signal, so these are pinned by exact ids, never
+/// by product string (plan §5).
+const KIND_OVERRIDES: &[(u16, u16, &str, DeviceKind)] = &[
+    (0x1532, 0x059c, "Razer Kraken V4", DeviceKind::Headset),
+    (0x1532, 0x0c08, "Razer Firefly V2 Pro", DeviceKind::Mousepad),
+    (0x1532, 0x0f21, "Razer Thunderbolt 4 Dock Chroma", DeviceKind::Dock),
+    // These two report no product string at all. The name is what the
+    // Windows device path says they are, not a guess from the ids.
+    (0x8087, 0x0a1e, "Intel HID built-in keyboard", DeviceKind::Keyboard),
+    (0x045e, 0x0000, "PS/2 keyboard (Windows converted)", DeviceKind::Keyboard),
+];
+
+/// Name for a device that reports no product string at all.
+fn unnamed(kind: DeviceKind) -> String {
+    match kind {
+        DeviceKind::Keyboard => "Keyboard (no product string)",
+        DeviceKind::Mouse => "Mouse (no product string)",
+        DeviceKind::Headset => "Headset (no product string)",
+        DeviceKind::Mousepad => "Mousepad (no product string)",
+        DeviceKind::Dock => "Dock (no product string)",
+        DeviceKind::Other => "HID device (no product string)",
+        DeviceKind::System => "System component (no product string)",
+    }
+    .into()
+}
+
+fn lookup(vid: u16, pid: u16) -> Option<(&'static str, DeviceKind)> {
+    KIND_OVERRIDES
+        .iter()
+        .find(|(v, p, _, _)| *v == vid && *p == pid)
+        .map(|(_, _, name, kind)| (*name, *kind))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{clean, classify, score};
+    use super::{classify, clean, lookup, score};
     use peripheral_core::DeviceKind;
 
     #[test]
@@ -156,6 +196,19 @@ mod tests {
         );
         // A numbered interface always beats an unnumbered one.
         assert!(score(true, 0, DeviceKind::Other) > score(true, -1, DeviceKind::Keyboard));
+    }
+
+    /// Measured with `examples/hid_dump` on this machine.
+    #[test]
+    fn a_mousepad_and_a_headset_are_told_apart_by_id() {
+        use DeviceKind::*;
+        // Firefly V2 Pro declares a mouse collection for its surface.
+        assert_eq!(lookup(0x1532, 0x0c08).unwrap().1, Mousepad);
+        assert_eq!(lookup(0x1532, 0x059c).unwrap().1, Headset);
+        assert_eq!(lookup(0x1532, 0x0f21).unwrap().1, Dock);
+        // A device that is not pinned keeps what the descriptor said, and its
+        // product string is used as the name.
+        assert_eq!(lookup(0x1532, 0xb007), None);
     }
 
     #[test]

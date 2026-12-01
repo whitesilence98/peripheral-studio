@@ -1,6 +1,6 @@
 //! ATK/VXE configuration transport.
 //!
-//! Reading never mutates. The one write (`write_dpi`) is verified by reading the
+//! Reading never mutates. Every write (`write_setting`) is verified by reading the
 //! stored bytes back, and its frame is documented rather than guessed (plan §6, §7).
 //!
 //! Framing inherited from Endgame Gear WE: report id `0x08`, 16-byte payload, every
@@ -10,6 +10,8 @@
 //!
 //! Re-derived independently from published wire captures; no AGPL source copied.
 use std::time::Duration;
+
+use peripheral_core::SettingField;
 
 pub const REPORT_ID: u8 = 0x08;
 pub const FRAME: usize = 16;
@@ -153,6 +155,16 @@ pub fn dpi_stage_bytes(dpi: u16) -> Option<[u8; 4]> {
     Some([code, code, packed, CHECKSUM.wrapping_sub(sum)])
 }
 
+/// Dispatch a setting write to the EEPROM row that holds it. Every arm is the
+/// same mechanism (`write_row` + `read_row`) already proven by `write_dpi`; a
+/// field only becomes writable once that read-back has been verified on real
+/// hardware, so this table stays deliberately short (plan §7).
+pub fn write_setting(field: SettingField, value: u16) -> Result<Option<u16>, String> {
+    match field {
+        SettingField::Dpi => write_dpi(value),
+    }
+}
+
 /// Write one DPI stage and verify it by reading the row back.
 ///
 /// Read-back, not the write's own reply, is the proof: the vendor frame can be
@@ -162,6 +174,23 @@ pub fn write_dpi(dpi: u16) -> Result<Option<u16>, String> {
     let Some(stage) = dpi_stage_bytes(dpi) else {
         return Err(format!("{dpi} dpi is not representable on this sensor"));
     };
+    with_dongle(|dev| {
+        // The active stage is a pointer, not a fixed register: read it, then
+        // write that stage's row.
+        let system = read_row(dev, REG_SYSTEM, 10).ok_or("could not read the settings row")?;
+        let active = pair(&system, 2).unwrap_or(0).clamp(0, 7);
+        write_verified(dev, REG_DPI + active as u16 * 4, &stage, |b| {
+            dpi_stage(b).map(|(x, _)| x)
+        })
+    })
+}
+
+/// Open the dongle and confirm the mouse is awake.
+///
+/// Every write path needs both, and neither is worth repeating per field. A
+/// sleeping mouse is a refusal, not an error to retry blindly: nothing is
+/// written, and the caller reports that.
+fn with_dongle<T>(f: impl FnOnce(&hidapi::HidDevice) -> Result<T, String>) -> Result<T, String> {
     let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
     let info = api
         .device_list()
@@ -178,15 +207,26 @@ pub fn write_dpi(dpi: u16) -> Result<Option<u16>, String> {
     if !awake(&dev) {
         return Err("mouse asleep or out of range — nothing written".into());
     }
-    let Some(system) = read_row(&dev, REG_SYSTEM, 10) else {
-        return Err("could not read the settings row".into());
-    };
-    let active = pair(&system, 2).unwrap_or(0).clamp(0, 7);
-    let addr = REG_DPI + active as u16 * 4;
+    f(&dev)
+}
 
-    write_row(&dev, addr, &stage)?;
-    let after = read_row(&dev, addr, 4).ok_or("could not read the value back")?;
-    Ok(dpi_stage(&after).map(|(x, _)| x))
+/// Write `bytes` at `addr`, then prove it by reading the same run back.
+///
+/// `decode` turns the stored bytes into the value the caller asked for; the
+/// caller must compare it itself, because only the device decides what it kept
+/// (plan §7).
+///
+/// Public so `examples/vxe_write_probe` exercises this exact code path rather
+/// than a copy of it.
+pub fn write_verified(
+    dev: &hidapi::HidDevice,
+    addr: u16,
+    bytes: &[u8],
+    decode: impl FnOnce(&[u8]) -> Option<u16>,
+) -> Result<Option<u16>, String> {
+    write_row(dev, addr, bytes)?;
+    let after = read_row(dev, addr, bytes.len() as u8).ok_or("could not read the value back")?;
+    Ok(decode(&after))
 }
 
 /// Write a run of EEPROM bytes. Fire-and-forget on this family: the vendor frame

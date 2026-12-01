@@ -3,12 +3,18 @@
 //! verified write frame exists — a disabled control that explains itself is
 //! honest; a working-looking control that silently fails is not (plan §3, §7).
 use egui::{CornerRadius, Frame, Margin, RichText, Ui};
-use peripheral_core::{Device, Revision};
+use peripheral_core::{Device, Revision, SettingField};
 use peripheral_ui::theme::Tokens;
 
 use super::Action;
 
-pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, revision: Revision) -> Option<Action> {
+pub fn show(
+    ui: &mut Ui,
+    t: &Tokens,
+    device: &Device,
+    revision: Revision,
+    art: Option<&egui::TextureHandle>,
+) -> Option<Action> {
     let mut action = None;
 
     ui.horizontal(|ui| {
@@ -46,6 +52,16 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, revision: Revision) -> Opt
         ui.colored_label(
             t.text_disabled,
             RichText::new(format!("usb {:04x}:{:04x}", hw.vid, hw.pid)).monospace(),
+        );
+    }
+
+    if let Some(tex) = art {
+        ui.add_space(12.0);
+        ui.add(
+            egui::Image::new(tex)
+                .max_width(260.0)
+                .corner_radius(CornerRadius::same(10))
+                .maintain_aspect_ratio(true),
         );
     }
 
@@ -104,7 +120,7 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, revision: Revision) -> Opt
         && response.inner.drag_stopped()
         && value != cap.current
     {
-        action = Some(Action::SetDpi(device.id, cap.clamp(value)));
+        action = Some(Action::Set(device.id, SettingField::Dpi, cap.clamp(value)));
     }
     ui.colored_label(
         t.text_disabled,
@@ -126,7 +142,11 @@ fn kind_label(kind: peripheral_core::DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Keyboard => "keyboard",
         DeviceKind::Mouse => "mouse",
+        DeviceKind::Headset => "headset",
+        DeviceKind::Mousepad => "mousepad",
+        DeviceKind::Dock => "dock",
         DeviceKind::Other => "other HID",
+        DeviceKind::System => "system component",
     }
 }
 

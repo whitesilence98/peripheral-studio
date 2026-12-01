@@ -1,10 +1,13 @@
 //! One device tile: painted as a single visual unit rather than a stack of
 //! widgets, so hover/selected states cost one rect each per frame.
-use egui::{Align2, CornerRadius, FontId, Rect, Response, Sense, Ui, Vec2};
+use egui::{Align2, CornerRadius, FontId, Rect, Response, Sense, TextureHandle, Ui, Vec2};
 use peripheral_core::{Device, DeviceKind};
 use peripheral_ui::theme::Tokens;
 
 pub const CARD: Vec2 = Vec2::new(230.0, 132.0);
+/// Where a photo sits on the card, when the device has one. Same box the type
+/// plate occupies, so a card with art and a card without line up.
+pub const ART_WELL: Vec2 = Vec2::new(96.0, 44.0);
 
 /// Truncate to `max` chars on a char boundary, never mid-codepoint.
 pub fn truncate(text: &str, max: usize) -> String {
@@ -31,11 +34,21 @@ fn glyph(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Keyboard => "KBD",
         DeviceKind::Mouse => "MSE",
+        DeviceKind::Headset => "AUD",
+        DeviceKind::Mousepad => "PAD",
+        DeviceKind::Dock => "DCK",
         DeviceKind::Other => "HID",
+        DeviceKind::System => "SYS",
     }
 }
 
-pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, selected: bool) -> Response {
+pub fn show(
+    ui: &mut Ui,
+    t: &Tokens,
+    device: &Device,
+    selected: bool,
+    art: Option<&TextureHandle>,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(CARD, Sense::click());
     let id = response.id;
     let hovered = response.hovered();
@@ -72,16 +85,32 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, selected: bool) -> Respons
         );
     }
 
-    // Type plate.
-    let plate = Rect::from_min_size(rect.min + egui::vec2(14.0, 14.0), egui::vec2(38.0, 22.0));
-    painter.rect_filled(plate, CornerRadius::same(5), t.bg_app);
-    painter.text(
-        plate.center(),
-        Align2::CENTER_CENTER,
-        glyph(device.kind),
-        FontId::monospace(10.0),
-        t.accent,
-    );
+    // Type plate, or the device's own photo when we ship one.
+    if let Some(tex) = art {
+        let well = Rect::from_min_size(rect.min + egui::vec2(14.0, 14.0), ART_WELL);
+        // Fit, do not stretch: a wide render keeps its aspect inside the well.
+        let size = tex.size_vec2();
+        let scale = (ART_WELL.x / size.x).min(ART_WELL.y / size.y);
+        let fitted = egui::vec2(size.x * scale, size.y * scale);
+        let box_ = Rect::from_center_size(well.center(), fitted);
+        ui.painter().image(
+            tex.id(),
+            box_,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        let plate =
+            Rect::from_min_size(rect.min + egui::vec2(14.0, 14.0), egui::vec2(38.0, 22.0));
+        painter.rect_filled(plate, CornerRadius::same(5), t.bg_app);
+        painter.text(
+            plate.center(),
+            Align2::CENTER_CENTER,
+            glyph(device.kind),
+            FontId::monospace(10.0),
+            t.accent,
+        );
+    }
 
     // Status dot + word, top right.
     let dot = rect.right_top() + egui::vec2(-14.0, 25.0);
@@ -95,9 +124,11 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, selected: bool) -> Respons
         dot_color,
     );
 
-    // Name, then ids.
+    // Name, then ids. With art the well owns the top of the card, so the text
+    // drops below it; without art nothing moves.
+    let text_top = if art.is_some() { 68.0 } else { 52.0 };
     painter.text(
-        rect.min + egui::vec2(14.0, 52.0),
+        rect.min + egui::vec2(14.0, text_top),
         Align2::LEFT_TOP,
         truncate(&device.name, 26),
         FontId::proportional(13.5),
@@ -108,7 +139,7 @@ pub fn show(ui: &mut Ui, t: &Tokens, device: &Device, selected: bool) -> Respons
         None => "no usb ids".to_owned(),
     };
     painter.text(
-        rect.min + egui::vec2(14.0, 74.0),
+        rect.min + egui::vec2(14.0, text_top + 22.0),
         Align2::LEFT_TOP,
         ids,
         FontId::monospace(11.0),

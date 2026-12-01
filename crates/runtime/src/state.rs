@@ -52,8 +52,8 @@ impl Store {
                 }
             }
         }
-        self.devices
-            .sort_by_key(|d| (d.kind != DeviceKind::Keyboard, d.name.clone()));
+        // Declaration order is display order: keyboards first, then the rest.
+        self.devices.sort_by_key(|d| (d.kind as u8, d.name.clone()));
         if changed {
             self.revision += 1;
         }
@@ -82,7 +82,13 @@ impl Store {
 
     /// Validate a write without touching state. Call this *before* the transport write,
     /// so a rejected request never leaves a half-applied value behind.
-    pub fn resolve_dpi(&self, id: DeviceId, dpi: u16, expected: Revision) -> Result<u16, String> {
+    pub fn resolve(
+        &self,
+        id: DeviceId,
+        field: SettingField,
+        value: u16,
+        expected: Revision,
+    ) -> Result<u16, String> {
         if expected != self.revision {
             return Err(format!(
                 "conflict: expected revision {expected}, current {}",
@@ -90,23 +96,36 @@ impl Store {
             ));
         }
         let device = self.device(id).ok_or("unknown device")?;
-        let cap = device.dpi.ok_or("device has no DPI capability")?;
         if !matches!(device.connection, Connection::Ready) {
             return Err(format!("device not ready: {}", device.connection));
         }
-        Ok(cap.clamp(dpi))
+        match field {
+            SettingField::Dpi => Ok(device
+                .dpi
+                .ok_or("device has no DPI capability")?
+                .clamp(value)),
+        }
     }
 
     /// Commit an already-validated and transport-confirmed value.
-    pub fn commit_dpi(&mut self, id: DeviceId, dpi: u16) -> Result<Device, String> {
+    pub fn commit(
+        &mut self,
+        id: DeviceId,
+        field: SettingField,
+        value: u16,
+    ) -> Result<Device, String> {
         let device = self
             .devices
             .iter_mut()
             .find(|d| d.id == id)
             .ok_or("unknown device")?;
-        if let Some(mut cap) = device.dpi {
-            cap.current = dpi;
-            device.dpi = Some(cap);
+        match field {
+            SettingField::Dpi => {
+                if let Some(mut cap) = device.dpi {
+                    cap.current = value;
+                    device.dpi = Some(cap);
+                }
+            }
         }
         self.revision += 1;
         Ok(device.clone())
@@ -173,7 +192,9 @@ mod tests {
     fn stale_revision_is_rejected_and_writes_nothing() {
         let s = Store::seeded();
         let before = s.snapshot();
-        let err = s.resolve_dpi(DeviceId(1), 1600, 999).unwrap_err();
+        let err = s
+            .resolve(DeviceId(1), SettingField::Dpi, 1600, 999)
+            .unwrap_err();
         assert!(err.starts_with("conflict"), "{err}");
         assert_eq!(s.snapshot(), before);
     }
@@ -182,9 +203,11 @@ mod tests {
     fn dpi_clamped_before_commit() {
         let mut s = Store::seeded();
         let rev = s.revision();
-        let dpi = s.resolve_dpi(DeviceId(1), u16::MAX, rev).unwrap();
+        let dpi = s
+            .resolve(DeviceId(1), SettingField::Dpi, u16::MAX, rev)
+            .unwrap();
         assert_eq!(dpi, 3200);
-        s.commit_dpi(DeviceId(1), dpi).unwrap();
+        s.commit(DeviceId(1), SettingField::Dpi, dpi).unwrap();
         assert_eq!(s.device(DeviceId(1)).unwrap().dpi.unwrap().current, 3200);
         assert_eq!(s.revision(), rev + 1);
     }
@@ -193,7 +216,10 @@ mod tests {
     fn device_without_capability_receives_no_write() {
         let s = Store::seeded();
         let rev = s.revision();
-        assert!(s.resolve_dpi(DeviceId(2), 800, rev).is_err());
+        assert!(
+            s.resolve(DeviceId(2), SettingField::Dpi, 800, rev)
+                .is_err()
+        );
         assert_eq!(s.revision(), rev);
     }
 
@@ -201,7 +227,10 @@ mod tests {
     fn unknown_device_rejected() {
         let s = Store::seeded();
         let rev = s.revision();
-        assert!(s.resolve_dpi(DeviceId(99), 800, rev).is_err());
+        assert!(
+            s.resolve(DeviceId(99), SettingField::Dpi, 800, rev)
+                .is_err()
+        );
         assert_eq!(s.revision(), rev);
     }
 
@@ -210,8 +239,10 @@ mod tests {
         let mut s = Store::seeded();
         let mut last = s.revision();
         for v in [1200u16, 1600, 2400] {
-            let d = s.resolve_dpi(DeviceId(1), v, last).unwrap();
-            s.commit_dpi(DeviceId(1), d).unwrap();
+            let d = s
+                .resolve(DeviceId(1), SettingField::Dpi, v, last)
+                .unwrap();
+            s.commit(DeviceId(1), SettingField::Dpi, d).unwrap();
             assert!(s.revision() > last);
             last = s.revision();
         }
@@ -220,7 +251,7 @@ mod tests {
     #[test]
     fn rescan_replaces_readings_but_keeps_the_set_value() {
         let mut s = Store::seeded();
-        s.commit_dpi(DeviceId(1), 2400).unwrap();
+        s.commit(DeviceId(1), SettingField::Dpi, 2400).unwrap();
         let mut again = fixture(1, "Seed Mouse", 800);
         again.readings = vec![Reading::new("dpi", "2400")];
         s.apply_scan(vec![again]);

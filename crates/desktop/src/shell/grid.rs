@@ -13,6 +13,7 @@ pub fn show(
     selected: Option<DeviceId>,
     actions: &mut Vec<Action>,
     connected: bool,
+    mut art: Option<&mut crate::shell::art::Art>,
 ) {
     if devices.is_empty() {
         if empty_state(ui, t, connected) {
@@ -30,7 +31,14 @@ pub fn show(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(t.gap, t.gap);
         for device in devices {
-            let response = device_card::show(ui, t, device, selected == Some(device.id));
+            let response = device_card::show(
+                ui,
+                t,
+                device,
+                selected == Some(device.id),
+                art.as_deref_mut()
+                    .and_then(|art| device.hardware.and_then(|hw| art.texture(ui.ctx(), hw))),
+            );
             if response.clicked() {
                 actions.push(Action::Select(device.id));
             }
